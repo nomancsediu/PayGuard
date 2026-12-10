@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PayGuard — Fraud Detection</title>
+  <link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+  <meta name="description" content="PayGuard: PaySim transaction fraud checker with risk score and explanations.">
+  <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0e1014" media="(prefers-color-scheme: dark)">
+  <script>
+    try {
+      var savedTheme = localStorage.getItem("theme");
+      if (savedTheme === "light" || savedTheme === "dark") {
+        document.documentElement.dataset.theme = savedTheme;
+      }
+    } catch (error) {}
+  </script>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+  <div class="page">
+    <header class="lnav">
+      <div class="lnav-inner">
+        <span class="lnav-brand">
+          <svg class="logo" viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z" />
+            <path d="m9 12 2 2 4-4" />
+          </svg>
+          <span class="wordmark">PayGuard<span class="wordmark-dim"> / Fraud Detection</span></span>
+        </span>
+        <div class="lnav-right">
+          <button id="themeToggle" class="icon-btn" type="button" aria-label="Toggle dark theme" aria-pressed="false">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M21 12.8A9 9 0 1 1 11.2 3 7 7 0 0 0 21 12.8Z"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <section class="hero">
+      <h1 class="hero-h1">Spot a <span class="hl-box">fraud</span> transaction before money moves.</h1>
+      <p class="hero-sub">Fill the transaction details, press Check, and see the fraud risk with simple reasons.</p>
+    </section>
+
+    <nav class="tabs" aria-label="Modes">
+      <button id="tabSingle" class="tab-btn is-active" type="button">Single transaction</button>
+      <button id="tabCsv" class="tab-btn" type="button">CSV upload</button>
+    </nav>
+
+    <div class="layout">
+      <main class="panel" id="singlePanel">
+        <div class="panel-head"><span class="panel-label">Input</span><span class="panel-note">One transaction</span></div>
+        <div class="panel-body">
+          <label class="field-label" for="sampleSelect">Choose an example</label>
+          <select id="sampleSelect" class="field"></select>
+          <p class="hint-text">Examples are filled for you. You can change any field before checking.</p>
+
+          <div class="form-grid">
+            <div>
+              <label class="field-label" for="step">Step (hour)</label>
+              <input id="step" class="field" type="number" min="1" step="1" required>
+            </div>
+            <div>
+              <label class="field-label" for="type">Type</label>
+              <select id="type" class="field">
+                <option>TRANSFER</option>
+                <option>CASH_OUT</option>
+                <option>CASH_IN</option>
+                <option>PAYMENT</option>
+                <option>DEBIT</option>
+              </select>
+            </div>
+            <div>
+              <label class="field-label" for="amount">Amount</label>
+              <input id="amount" class="field" type="number" min="0" step="0.01" required>
+            </div>
+            <div>
+              <label class="field-label" for="nameOrig">Sender (nameOrig)</label>
+              <input id="nameOrig" class="field" type="text" required>
+            </div>
+            <div>
+              <label class="field-label" for="nameDest">Receiver (nameDest)</label>
+              <input id="nameDest" class="field" type="text" required>
+            </div>
+            <div>
+              <label class="field-label" for="oldbalanceOrg">Old balance (sender)</label>
+              <input id="oldbalanceOrg" class="field" type="number" min="0" step="0.01" required>
+            </div>
+            <div>
+              <label class="field-label" for="newbalanceOrig">New balance (sender)</label>
+              <input id="newbalanceOrig" class="field" type="number" min="0" step="0.01" required>
+            </div>
+            <div>
+              <label class="field-label" for="oldbalanceDest">Old balance (receiver)</label>
+              <input id="oldbalanceDest" class="field" type="number" min="0" step="0.01" required>
+            </div>
+            <div>
+              <label class="field-label" for="newbalanceDest">New balance (receiver)</label>
+              <input id="newbalanceDest" class="field" type="number" min="0" step="0.01" required>
+            </div>
+          </div>
+
+          <button id="predictBtn" class="btn btn-ink" type="button">Check fraud risk</button>
+          <p id="error" class="error" hidden></p>
+        </div>
+      </main>
+
+      <main class="panel hidden" id="csvPanel">
+        <div class="panel-head"><span class="panel-label">Input</span><span class="panel-note">CSV file</span></div>
+        <div class="panel-body">
+          <label class="field-label" for="csvFile">Transaction CSV</label>
+          <input id="csvFile" class="field" type="file" accept=".csv">
+          <p class="hint-text">Required columns: step, type, amount, nameOrig, oldbalanceOrg, newbalanceOrig, nameDest, oldbalanceDest, newbalanceDest.</p>
+          <button id="csvBtn" class="btn btn-ink" type="button">Upload and analyze</button>
+          <p id="csvError" class="error" hidden></p>
+
+          <div class="stats">
+            <div class="stat"><span class="stat-value" id="statTotal">—</span><span class="stat-label">Total rows</span></div>
+            <div class="stat"><span class="stat-value" id="statFlagged">—</span><span class="stat-label">Flagged fraud</span></div>
+            <div class="stat"><span class="stat-value" id="statAmount">—</span><span class="stat-label">Flagged amount</span></div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead><tr><th>Row</th><th>Step</th><th>Type</th><th>Amount</th><th>Risk %</th></tr></thead>
+              <tbody id="flaggedBody"></tbody>
+            </table>
+          </div>
+        </div>
+      </main>
+
+      <section class="panel" aria-live="polite">
+        <div class="panel-head"><span class="panel-label">Output</span><span class="panel-note">Risk and reasons</span></div>
+        <div class="panel-body">
+          <h2 id="resultLabel" class="result-label">Result will appear here</h2>
+          <div class="meter" aria-hidden="true"><div id="riskFill"></div></div>
+          <p id="riskText" class="confidence-text">After checking, your risk score and reasons will appear here.</p>
+          <p id="adviceText" class="advice" hidden></p>
+
+          <h3 class="result-title">Why this score?</h3>
+          <ul id="topReasons" class="top-words"></ul>
+        </div>
+      </section>
+    </div>
+
+  </div>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>
