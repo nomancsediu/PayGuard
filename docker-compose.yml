@@ -1,0 +1,12 @@
+services:
+  app:
+    build: .
+    image: payguard:latest
+    container_name: payguard
+    ports:
+      - "8000:8000"
+    volumes:
+      # Model artifacts host theke read-only mount, tai model bodlale
+      # image abar build korte hobe na
+      - ./models:/app/models:ro
+    restart: unless-stopped
