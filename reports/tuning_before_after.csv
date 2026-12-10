@@ -1,0 +1,7 @@
+model,stage,precision,recall,f1
+XGBoost,before,0.1881,0.9965,0.3165
+LightGBM,before,0.1777,1.0,0.3017
+Random Forest,before,0.2054,1.0,0.3408
+XGBoost,after tuning,0.0944,1.0,0.1725
+LightGBM,after tuning,0.0745,1.0,0.1387
+Random Forest,after tuning,0.1409,0.9825,0.2465
