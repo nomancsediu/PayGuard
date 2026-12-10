@@ -1,0 +1,449 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[margin=1in]{geometry}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{hyperref}
+\usepackage{xcolor}
+\usepackage{float}
+\usepackage{listings}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true}
+\hypersetup{colorlinks=true,linkcolor=black,urlcolor=blue}
+\graphicspath{{figures/}}
+
+\begin{document}
+
+% ---------------- Cover ----------------
+
+
+\tableofcontents
+\newpage
+
+% ---------------- Abstract ----------------
+\begin{abstract}
+Mobile payment fraud can drain a customer account through a TRANSFER
+transaction followed by a CASH\_OUT. PayGuard detects fraudulent PaySim
+transactions from transaction-time information only: step/time, type,
+amount, sender and receiver balances, and balance changes. Eleven models
+were compared on validation data; XGBoost, LightGBM and Random Forest
+were tuned with RandomizedSearchCV and TimeSeriesSplit. Tuned XGBoost was
+selected as the final model with a validation-selected threshold of 0.995.
+On the unseen test set it achieved precision 0.9887, recall 0.7626,
+F1 0.8610, balanced accuracy 0.8813, ROC-AUC 0.9995 and PR-AUC 0.9567.
+SHAP and LIME explain individual predictions. A FastAPI web application
+lets a user check a single transaction or upload a CSV file and receive
+a risk score with plain-language reasons.
+\end{abstract}
+
+% ---------------- 1 Background ----------------
+\section{Industry Background and Problem Statement}
+
+In finance and banking, mobile-money fraud is a direct financial loss:
+a fraudster who takes control of an account typically transfers the
+funds out and then cashes them out. A useful detector must therefore
+flag the transaction \emph{before} the money leaves, using only
+information available at transaction time.
+
+This project uses the PaySim synthetic transaction log
+(6,362,620 transactions, 8,213 fraud = 0.1291\%). Three difficulties make
+the problem non-trivial:
+
+\begin{enumerate}
+\item \textbf{Extreme imbalance.} Fraud is 0.1291\% of rows, so predicting
+everything as legitimate already gives very high plain accuracy while
+detecting no fraud at all.
+\item \textbf{Weak single signals.} The strongest correlation between any
+allowed feature and fraud is only 0.077 (amount). Fraud and legitimate
+transactions overlap heavily in time, amount and balances.
+\item \textbf{Temporal change.} Fraud is concentrated in later steps of
+the simulation, so a random split would leak future information into
+training and overstate performance.
+\end{enumerate}
+
+Under the business model considered here, the company receives 25\% of
+each correctly caught fraud amount, 5\% of each false-alarm amount, and
+returns 100\% of each missed fraud amount. A good detector must catch
+large fraud amounts while keeping false alarms low.
+
+\subsection{Business questions}
+\begin{enumerate}
+\item Can fraud be detected from transaction-time information alone?
+\item Which signals matter when no single feature is strong?
+\item What is the expected profit or loss under the 25\% / 5\% / 100\%
+business model?
+\end{enumerate}
+
+% ---------------- 2 Related work ----------------
+\section{Related Work}
+
+Tree boosting is widely used for tabular fraud detection; XGBoost
+\cite{xgboost} is a scalable implementation of gradient-boosted trees
+and is the final model family selected in this project. For
+explainability, SHAP \cite{shap} computes additive feature attributions
+for a prediction, and LIME \cite{lime} explains a single prediction with
+a local surrogate model. The PaySim data comes from a synthetic
+mobile-money simulator distributed as a public Kaggle dataset
+\cite{paysim}.
+
+% ---------------- 3 Solution ----------------
+\section{Proposed Solution and System Architecture}
+
+PayGuard follows an end-to-end pipeline:
+
+\begin{enumerate}
+\item \textbf{Training (Kaggle notebooks).} Data loading and EDA,
+feature engineering, step-based splitting, preprocessing fitted on
+temp data only, model comparison, tuning of three models, threshold
+selection on validation, one test evaluation, and SHAP/LIME explanations.
+\item \textbf{Artifacts.} Tuned XGBoost model, fitted MinMaxScaler and
+one-hot encoder, and prediction metadata (threshold, feature lists) are
+saved with joblib.
+\item \textbf{Application (FastAPI).} The web app loads the artifacts,
+applies the identical preprocessing to user input, and returns a risk
+score, a Low/Medium/High label and the top-3 SHAP reasons. A CSV upload
+endpoint returns flagged count, flagged amount and flagged rows.
+\item \textbf{Deployment.} The app is dockerized (Dockerfile +
+docker-compose.yml) and hosted on a cloud server.
+\end{enumerate}
+
+
+Evidence notebooks (Kaggle):
+\url{https://www.kaggle.com/code/nomancsediu/01-dataset-and-eda},
+\url{https://www.kaggle.com/code/nomancsediu/02-preprocess-and-features},
+\url{https://www.kaggle.com/code/nomancsediu/03-models},
+\url{https://www.kaggle.com/code/nomancsediu/04-tuning-and-explainability}.
+
+% ---------------- 4 Dataset ----------------
+\section{Dataset Description}
+
+\begin{table}[H]
+\centering
+\begin{tabular}{ll}
+\toprule
+Item & Value \\
+\midrule
+Rows & 6,362,620 \\
+Columns & 11 \\
+Fraud rows & 8,213 (0.1291\%) \\
+Step range & 1--743 (1 step = 1 hour, about 31 days) \\
+Types & CASH\_IN, CASH\_OUT, DEBIT, PAYMENT, TRANSFER \\
+Missing values & 0 \\
+\bottomrule
+\end{tabular}
+\caption{PaySim dataset summary.}
+\end{table}
+
+Fraud occurs only in TRANSFER (4,097 rows) and CASH\_OUT (4,116 rows).
+The flagged-fraud column is never used as a model feature. Raw data is
+not stored in the GitHub repository.
+
+% ---------------- 5 EDA ----------------
+\section{Exploratory Data Analysis}
+
+Key findings from the EDA notebook:
+
+\begin{itemize}
+\item The dataset is highly imbalanced: fraud is 0.1291\% of transactions.
+\item Fraud sender and receiver accounts are always customer (``C'') accounts.
+\item CASH\_OUT is 50.12\% of fraud, so the hypothesis that 60\% of fraud is
+CASH\_OUT is false; TRANSFER is 49.88\%.
+\item 278 fraud rows have amount $\le$ 10,000, so amount alone cannot be a rule.
+\item Among transactions above 100,000, TRANSFER is only 16.60\%
+(CASH\_OUT is the majority at 51.58\%).
+\item Fraud spans the full period (step\_days 0.04--30.96).
+\item Fraud count per hour is almost flat (274--375), but the fraud
+\emph{rate} varies from 0.0528\% (hour 19) to 22.3035\% (hour 5).
+\item Median fraud amount (441,423.44) is much larger than the median
+legitimate amount (74,684.72); all 16 zero-amount rows are fraud.
+\item Maximum absolute correlation with the target is only 0.077
+(amount); no single feature separates the classes.
+\item In a 2D PCA plot (PC1 29.44\%, PC2 20.78\%), fraud and legitimate
+points overlap heavily.
+\end{itemize}
+
+\IfFileExists{figures/class_distribution.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.65\textwidth]{class_distribution.png}
+\caption{Class distribution (log scale).}
+\end{figure}}{}
+\IfFileExists{figures/amount_boxplot_log.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.65\textwidth]{amount_boxplot_log.png}
+\caption{Amount by class (log scale).}
+\end{figure}}{}
+\IfFileExists{figures/pca_2d.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.65\textwidth]{pca_2d.png}
+\caption{2D PCA on a sample.}
+\end{figure}}{}
+
+
+\IfFileExists{correlation_heatmap.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.8\textwidth]{correlation_heatmap.png}
+\caption{Correlation heatmap (allowed columns only). Maximum absolute
+correlation with fraud is 0.077 (amount).}
+\end{figure}}{}
+
+% ---------------- 6 Preprocessing ----------------
+\section{Data Preprocessing and Feature Engineering}
+
+Features are created from transaction-time information:
+step in days/weeks, sender and receiver balance changes
+(\texttt{diff\_new\_old\_balance}, \texttt{diff\_new\_old\_destiny}),
+account prefixes, plus raw step, amount and balances. After dropping
+unused columns, the final selected features are:
+
+\begin{center}
+\texttt{step, oldbalance\_org, newbalance\_orig, newbalance\_dest,
+diff\_new\_old\_balance, diff\_new\_old\_destiny, type\_TRANSFER}
+\end{center}
+
+The data is split by step (time) into approximately 70\% train,
+15\% validation and 15\% test; no step appears in two splits.
+MinMaxScaler and one-hot encoding of type are fitted on temp
+(train + validation) data only, never on test. A leakage check
+confirmed that the scaler range matches temp data (amount
+0.0--92,445,516.64 on temp vs 0.0--15,415,938.31 on test) and that
+the split step ranges do not overlap.
+
+% ---------------- 7 Models ----------------
+\section{Model Development and Experimental Setup}
+
+Eleven models were compared (Dummy baseline plus ten classifiers from
+several algorithm families, including ensembles and an MLP). Legitimate
+training rows were undersampled (10:1) for CPU-heavy models; validation
+and test data were left untouched. Evaluation uses balanced accuracy,
+precision, recall, F1 and kappa on validation.
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{lrrrr}
+\toprule
+Model & Bal.\ Acc. & Precision & Recall & F1 \\
+\midrule
+Random Forest & 0.852 & 0.988 & 0.704 & 0.822 \\
+XGBoost & 0.853 & 0.953 & 0.707 & 0.812 \\
+Decision Tree (extra) & 0.893 & 0.626 & 0.786 & 0.697 \\
+LightGBM & 0.788 & 0.800 & 0.575 & 0.669 \\
+AdaBoost (extra) & 0.649 & 0.885 & 0.298 & 0.446 \\
+MLP (extra) & 0.739 & 0.247 & 0.479 & 0.326 \\
+Linear SVM (extra) & 0.596 & 1.000 & 0.193 & 0.324 \\
+KNN & 0.758 & 0.059 & 0.521 & 0.106 \\
+Ridge (extra) & 0.527 & 1.000 & 0.054 & 0.103 \\
+Logistic Regression & 0.500 & 0.000 & 0.000 & 0.000 \\
+Dummy & 0.500 & 0.000 & 0.000 & 0.000 \\
+\bottomrule
+\end{tabular}
+\caption{Validation model comparison.}
+\end{table}
+
+% ---------------- 8 Tuning ----------------
+\section{Hyperparameter Tuning}
+
+XGBoost, LightGBM and Random Forest were tuned with RandomizedSearchCV
+using TimeSeriesSplit on undersampled temp data, scoring by F1.
+
+\begin{table}[H]
+\centering
+\begin{tabular}{llrrr}
+\toprule
+Model & Stage & Precision & Recall & F1 \\
+\midrule
+XGBoost & before & 0.1881 & 0.9965 & 0.3165 \\
+LightGBM & before & 0.1777 & 1.0000 & 0.3017 \\
+Random Forest & before & 0.2054 & 1.0000 & 0.3408 \\
+XGBoost & after tuning & 0.0944 & 1.0000 & 0.1725 \\
+LightGBM & after tuning & 0.0745 & 1.0000 & 0.1387 \\
+Random Forest & after tuning & 0.1409 & 0.9825 & 0.2465 \\
+\bottomrule
+\end{tabular}
+\caption{Before/after tuning on validation at threshold 0.5.
+Tuning optimizes the undersampled distribution, so the threshold must
+be re-selected on validation (next step).}
+\end{table}
+
+Tuned XGBoost best parameters were subsample 0.8, scale\_pos\_weight 10,
+n\_estimators 300, max\_depth 8, learning\_rate 0.03 and
+colsample\_bytree 1.0 (CV F1 0.9515 on undersampled temp).
+Threshold selection on validation gave 0.995 for XGBoost
+(validation F1 0.8018), which exceeds the tuned Random Forest result
+at its best threshold (0.7547), so tuned XGBoost was selected as the
+final model.
+
+% ---------------- 9 Results ----------------
+\section{Experimental Results}
+
+The final model was evaluated once on the unseen test set:
+
+\begin{table}[H]
+\centering
+\begin{tabular}{lr}
+\toprule
+Metric & Value \\
+\midrule
+Precision & 0.9887 \\
+Recall & 0.7626 \\
+F1 & 0.8610 \\
+Balanced accuracy & 0.8813 \\
+Kappa & 0.8605 \\
+ROC-AUC & 0.9995 \\
+PR-AUC & 0.9567 \\
+\bottomrule
+\end{tabular}
+\caption{Final tuned XGBoost on the held-out test set (threshold 0.995).}
+\end{table}
+
+
+\IfFileExists{confusion_matrices.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{confusion_matrices.png}
+\caption{Per-class normalized confusion matrices on validation.}
+\end{figure}}{}
+
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.55\textwidth]{confusion_final.png}
+\caption{Final tuned XGBoost confusion matrix on validation
+(per-class normalized, threshold 0.995; validation F1 0.8018).}
+\end{figure}
+
+Business estimate on test (25\% caught, 5\% false alarm, 100\% missed):
+received 1,529,327,656.09 + 797,367.29, returned 206,497,145.89,
+expected profit \textbf{1,323,627,877.49}.
+
+% ---------------- 10 Explainability ----------------
+\section{Explainability and Interpretation}
+
+SHAP global importance, a single-transaction SHAP explanation and a
+LIME explanation were produced. For the explained fraud transaction,
+the strongest SHAP reason was \texttt{diff\_new\_old\_balance}
+(+4.5799), followed by \texttt{type\_TRANSFER} (+1.2144) and
+\texttt{oldbalance\_org} (+1.1067): fraud drains the sender account,
+which the model has learned.
+
+\IfFileExists{figures/shap_summary.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{shap_summary.png}
+\caption{SHAP global feature importance.}
+\end{figure}}{}
+\IfFileExists{figures/shap_single.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{shap_single.png}
+\caption{SHAP explanation for one fraud transaction.}
+\end{figure}}{}
+\IfFileExists{figures/lime_single.png}{%
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.75\textwidth]{lime_single.png}
+\caption{LIME explanation for one fraud transaction.}
+\end{figure}}{}
+
+% ---------------- 11 Application ----------------
+\section{Working Application and Industry Relevance}
+
+The FastAPI application provides two tabs: single-transaction checking
+(sample or manually entered step, type, amount, sender, receiver and
+balances; output: risk percentage, Low/Medium/High label, top-3 SHAP
+reasons in plain language) and CSV upload (output: total rows, flagged
+count, flagged amount and flagged rows). The same preprocessing and
+saved artifacts (tuned XGBoost, scaler, encoder, threshold 0.995) are
+used as in training. The app is dockerized and hosted at
+\url{https://payguard.abdnoman.com/}.
+
+Industry relevance: a payments operator can screen transactions before
+settlement, review high-risk score explanations, and batch-check a day
+of transactions from a CSV file.
+
+% ---------------- 12 Discussion ----------------
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{app_screenshot_1.png}
+\caption{Single-transaction check: a TRANSFER that empties the sender
+account is scored High risk (99.17\%) with SHAP reasons.}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{app_screenshot_2.png}
+\caption{Single-transaction check: a merchant PAYMENT is scored Low risk (0.05\%).}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=0.95\textwidth]{app_screenshot_3.png}
+\caption{Manually edited transaction (custom amount, step and balances)
+scored High risk (98.86\%), showing users can enter their own input.}
+\end{figure}
+
+\section{Discussion, Limitations, and Future Work}
+
+Results must be interpreted carefully. The ranking quality is excellent
+(ROC-AUC 0.9995, PR-AUC 0.9567), but the conservative threshold trades
+recall (0.7626) for precision (0.9887): about 24\% of test fraud is missed
+at threshold 0.995. Balance-based features are very strong on PaySim
+because fraud empties the sender account; this pattern may be weaker in
+real banking data. PaySim is synthetic, so performance may not transfer.
+The app is not connected to a live bank feed.
+
+Future work: choose the threshold by expected business profit rather
+than F1, add a live transaction stream interface, monitor drift over
+time, and retrain periodically on fresh data.
+
+% ---------------- 13 Contributions ----------------
+\section{Individual Team Member Contributions}
+
+\begin{table}[H]
+\centering
+\small
+\begin{tabular}{llll}
+\toprule
+Member & Student ID & Responsibilities & Contribution (\%) \\
+\midrule
+Member 1 & [Full ID] & Industry problem and dataset & [Actual \%] \\
+Member 2 & [Full ID] & EDA and preprocessing & [Actual \%] \\
+Member 3 & [Full ID] & Model development & [Actual \%] \\
+Member 4 & [Full ID] & Tuning and evaluation & [Actual \%] \\
+Member 5 & [Full ID] & Application and integration & [Actual \%] \\
+\midrule
+Total & & & 100\% \\
+\bottomrule
+\end{tabular}
+\caption{Individual contributions (to be filled with actual values).}
+\end{table}
+
+% ---------------- 14 AI declaration ----------------
+\section{AI Usage Declaration}
+
+AI-assisted tools were used for guidance during development
+(code drafting, debugging support and documentation help).
+Core implementation steps were run and validated by the team members
+on Kaggle and locally, and all reported numbers come from real runs.
+Affected sections: [list the sections actually assisted].
+Estimated AI-assisted share of substantive work: [fill actual percentage,
+must remain below 25\%].
+
+% ---------------- References ----------------
+\begin{thebibliography}{9}
+\bibitem{xgboost} T.~Chen and C.~Guestrin, ``XGBoost: A Scalable Tree
+Boosting System,'' \emph{Proc. ACM SIGKDD}, 2016.
+\bibitem{shap} S.~M.~Lundberg and S.-I.~Lee, ``A Unified Approach to
+Interpreting Model Predictions,'' \emph{Advances in Neural Information
+Processing Systems}, 2017.
+\bibitem{lime} M.~T.~Ribeiro, S.~Singh and C.~Guestrin, ``'Why Should I
+Trust You?': Explaining the Predictions of Any Classifier,''
+\emph{Proc. ACM SIGKDD}, 2016.
+\bibitem{paysim} PaySim dataset, Kaggle:
+\url{https://www.kaggle.com/datasets/ealaxi/paysim1}.
+\end{thebibliography}
+
+\end{document}
