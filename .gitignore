@@ -34,3 +34,7 @@ Thumbs.db
 # Logs
 *.log
 reference/
+
+# Docs and PDFs (kept locally for submission, not in the repo)
+docs/
+*.pdf
