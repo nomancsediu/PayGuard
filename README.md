@@ -245,9 +245,6 @@ transactions where the balance change equals the transaction amount pattern.
 
 ## References
 
-- Reference project structure and business framing:
-  [juniorcl/transaction-fraud-detection](https://github.com/juniorcl/transaction-fraud-detection)
-  (MIT License).
 - PayGuard implementation in this repository is our own work for CSE431.
 
 ## Team
