@@ -155,6 +155,7 @@ PayGuard/
 │   ├── tuning_before_after.csv
 │   └── figures/             # SHAP summary, SHAP single, LIME figures
 ├── tests/                   # pytest API tests
+├── docs/                    # problem statement, proposal, notebook links
 ├── Dockerfile
 ├── docker-compose.yml
 ├── requirements.txt         # development dependencies
